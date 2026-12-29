@@ -60,7 +60,8 @@ def run_dbt_transform(payload, *args, **kwargs):
 
     try:
         _run_dbt(run_args, dbt_dir)
-        _run_dbt(['test'], dbt_dir)
+        # cube chưa được dựng ở bước này; test của OLAP chạy trong run_dbt_olap
+        _run_dbt(['test', '--exclude', 'path:models/olap'], dbt_dir)
     except Exception as exc:
         _mark_failed(payload, str(exc))
         raise
