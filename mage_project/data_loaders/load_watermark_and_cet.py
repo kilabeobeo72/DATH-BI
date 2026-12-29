@@ -24,7 +24,12 @@ def load_watermark_and_cet(*args, **kwargs):
     - Khởi tạo batch_id duy nhất và ghi nhận trạng thái 'RUNNING' vào ctrl.etl_run_log & ctrl.etl_watermark.
     - Truyền context (pipeline_name, load_mode, batch_id, run_id, lset, cet) cho các block tiếp theo.
     """
-    cet = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cet_override = str(kwargs.get("cet_override", "") or "").strip()
+    if cet_override:
+        datetime.strptime(cet_override, "%Y-%m-%d %H:%M:%S")
+        cet = cet_override
+    else:
+        cet = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     load_mode = str(kwargs.get("load_mode", os.getenv("LOAD_MODE", "incremental"))).lower().strip()
     if load_mode not in ("full", "incremental"):
         load_mode = "incremental"

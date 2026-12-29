@@ -47,6 +47,7 @@ services:
       - ./data:/home/src/data
       - ./sql:/home/src/sql
       - ./tests:/home/src/tests
+      - ./ml_forecast:/home/src/ml_forecast
     command: mage start mage_project
 
 volumes:

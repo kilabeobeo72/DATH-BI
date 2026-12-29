@@ -1,0 +1,56 @@
+triggers:
+- description: null
+  envs: []
+  last_enabled_at: 2026-12-29 07:38:11.633443+00:00
+  name: daily_taxi_incremental_schedule
+  pipeline_uuid: etl_taxi_trips
+  schedule_interval: 0 2 * * *
+  schedule_type: time
+  settings:
+    allow_blocks_to_fail: false
+    skip_if_previous_running: true
+  sla: null
+  start_time: 2026-12-30 02:00:00
+  status: active
+  token: null
+  variables:
+    batch_size: 4
+    load_mode: incremental
+    run_olap: true
+- name: monthly_taxi_incremental_schedule
+  schedule_interval: '@monthly'
+  schedule_type: time
+  settings:
+    allow_blocks_to_fail: false
+    skip_if_previous_running: true
+  start_time: 2027-01-01 03:00:00
+  status: inactive
+  variables:
+    batch_size: 2
+    load_mode: incremental
+    run_olap: true
+- name: manual_full_load_batch
+  schedule_interval: '@once'
+  schedule_type: time
+  settings:
+    allow_blocks_to_fail: false
+    skip_if_previous_running: true
+  start_time: 2026-12-29 00:00:00
+  status: inactive
+  variables:
+    batch_size: 4
+    dbt_full_refresh: false
+    load_mode: full
+    run_olap: true
+- name: manual_incremental_once
+  schedule_interval: '@once'
+  schedule_type: time
+  settings:
+    allow_blocks_to_fail: false
+    skip_if_previous_running: true
+  start_time: 2026-12-29 00:00:00
+  status: inactive
+  variables:
+    batch_size: 4
+    load_mode: incremental
+    run_olap: true
