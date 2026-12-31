@@ -41,7 +41,8 @@ speed AS (
     SELECT
         norm.*,
         CASE
-            WHEN trip_duration_minutes > 0 THEN trip_distance / (trip_duration_minutes / 60.0)
+            WHEN ROUND(trip_duration_minutes::NUMERIC, 2) > 0
+            THEN ROUND(trip_distance::NUMERIC, 2) / (ROUND(trip_duration_minutes::NUMERIC, 2) / 60.0)
         END AS implied_speed_mph
     FROM norm
 ),
@@ -114,15 +115,21 @@ flagged AS (
                    OR tpep_dropoff_datetime < TIMESTAMP '2023-01-01'
                    OR tpep_dropoff_datetime >= TIMESTAMP '2025-01-02'
                  THEN 'YEAR_OUT_OF_RANGE: ngày ngoài phạm vi 2023-2024' END,
-            -- dropoff sau pickup, thời lượng 1-300 phút
+            -- dropoff sau pickup, thời lượng 1-300 phút (kiểm cả giá trị thô và sau ROUND 2 chữ số)
             CASE WHEN tpep_dropoff_datetime <= tpep_pickup_datetime
-                   OR trip_duration_minutes < 1 OR trip_duration_minutes > 300
+                   OR trip_duration_minutes < 1
+                   OR ROUND(trip_duration_minutes::NUMERIC, 2) < 1
+                   OR trip_duration_minutes > 300
+                   OR ROUND(trip_duration_minutes::NUMERIC, 2) > 300
                  THEN 'DURATION_INVALID: thời lượng ngoài [1, 300] phút hoặc dropoff <= pickup' END,
             -- hành khách < 0 hoặc > 9 (0 được giữ)
             CASE WHEN passenger_count < 0 OR passenger_count > 9
                  THEN 'PASSENGER_INVALID: số hành khách < 0 hoặc > 9' END,
-            -- quãng đường 0-150 dặm
-            CASE WHEN trip_distance <= 0 OR trip_distance > 150
+            -- quãng đường 0-150 dặm (chặn cả trường hợp 0.004 làm tròn về 0.00)
+            CASE WHEN trip_distance <= 0
+                   OR ROUND(trip_distance::NUMERIC, 2) <= 0
+                   OR trip_distance > 150
+                   OR ROUND(trip_distance::NUMERIC, 2) > 150
                  THEN 'DISTANCE_INVALID: quãng đường <= 0 hoặc > 150 dặm' END,
             -- tiền thành phần âm
             CASE WHEN fare_amount < 0 OR extra < 0 OR mta_tax < 0 OR tip_amount < 0
