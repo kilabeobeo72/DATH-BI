@@ -6,6 +6,7 @@ if 'data_exporter' not in globals():
             return fn
 
 from mage_project.custom.db_utils import get_pg_connection
+from mage_project.data_exporters.export_to_staging import archive_landing_files
 
 
 @data_exporter
@@ -14,9 +15,9 @@ def commit_watermark_log(payload, *args, **kwargs):
     Bước cuối cùng của DAG (Thành viên 2 - Thạch Ý):
     - CHỈ được thực thi sau khi export_to_staging + dbt run + dbt test đều thành công 100%.
     - Nếu có bất kỳ lỗi nào ở các bước trước, block này không chạy và LSET giữ nguyên mốc cũ.
-    - Cập nhật LSET = CET tại ctrl.etl_watermark (đồng bộ cả 2 trường last_successful_extraction_time & lset).
-    - Cập nhật trạng thái 'LOADED' cho toàn bộ các file của batch_id trong ctrl.processed_files.
-    - Đối soát số dòng nạp Fact và Quarantine rồi hoàn tất nhật ký ctrl.etl_run_log với trạng thái 'SUCCESS'.
+    - Cập nhật LSET = CET tại ctrl.etl_watermark (đồng bộ last_successful_extraction_time & lset).
+    - Cập nhật trạng thái 'LOADED' cho toàn bộ file của batch_id trong ctrl.processed_files.
+    - Nếu archive_files=True, tự động di chuyển file nguồn đã LOADED vào data/archive/ một cách an toàn.
     """
     watermark_ctx = payload.get("watermark_ctx", {})
     batch_id = payload.get("batch_id") or watermark_ctx.get("batch_id")
@@ -80,9 +81,23 @@ def commit_watermark_log(payload, *args, **kwargs):
 
         conn.commit()
 
+        archived_files = list(payload.get("archived_files") or [])
+        archive_files = bool(kwargs.get("archive_files", payload.get("archive_files", False)))
+        archive_mode = str(payload.get("archive_mode", "after_commit")).lower().strip()
+        if archive_files and archive_mode == "after_commit" and payload.get("files_summary"):
+            archived_files.extend(
+                archive_landing_files(
+                    payload["files_summary"],
+                    archive_dir=payload.get("archive_dir"),
+                    landing_dir=payload.get("landing_dir"),
+                    batch_id=batch_id,
+                )
+            )
+
         print(
             f"[commit_watermark_log] SUCCESS: Batch {batch_id} committed. "
-            f"LSET updated to {cet}. Fact rows: {fact_count:,}, Quarantine rows: {quarantine_count:,}"
+            f"LSET updated to {cet}. Fact rows: {fact_count:,}, Quarantine rows: {quarantine_count:,}, "
+            f"Archived files: {len(archived_files)}"
         )
 
         return {
@@ -92,6 +107,7 @@ def commit_watermark_log(payload, *args, **kwargs):
             "new_lset": cet,
             "fact_rows": fact_count,
             "quarantine_rows": quarantine_count,
+            "archived_files": archived_files,
             "status": "SUCCESS",
         }
 
