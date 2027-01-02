@@ -43,3 +43,16 @@ Dữ liệu được tổng hợp từ `dds.fact_taxitrip` kết nối với `dd
   * Để dự đoán ngày `2025-01-01`, mô hình lấy `lag_1d` từ ngày thật `2024-12-31` và `lag_7d` từ `2024-12-25`.
   * Sang ngày `2025-01-02`, các ngày `<= 2024-12-31` vẫn lấy số thật, còn `2025-01-01` lấy chính kết quả vừa dự báo ở bước trước làm `lag_1d`.
 * Kết quả được Power BI kéo trực tiếp từ `olap.ml_demand_forecast` (vẽ trang Forecast) và Chatbot của Ý truy vấn thông qua tài khoản `bi_readonly`.
+
+---
+
+## 5. Kết quả Chạy Chính thức trên Đủ 24 Tháng (`2023-01 → 2024-12`)
+* Tổng chuỗi thời gian sau gom nhóm: **`21,930` dòng** (`2023-01-01 → 2024-12-31`), đã vượt qua kiểm thử [`ml_forecast/evaluate_check.py`](../ml_forecast/evaluate_check.py).
+* **Đánh giá trên tập Backtest Out-of-Time (`2024-07-01 → 2024-12-31`, `5,520` dòng):**
+  * **Dự báo số chuyến (`target_name = 'actual_trips'`):**
+    * `Ridge_Baseline` (baseline): `MAE = 511.93`, `RMSE = 1,421.23`, `R² = 0.9642`
+    * **`HistGradientBoosting` (SELECTED):** `MAE = 369.43`, `RMSE = 1,068.83`, `R² = 0.9797`
+  * **Dự báo doanh thu (`target_name = 'actual_revenue'`):**
+    * `Ridge_Baseline` (baseline): `MAE = 15,578.45`, `RMSE = 38,736.67`, `R² = 0.9564`
+    * **`HistGradientBoosting` (SELECTED):** `MAE = 11,499.89`, `RMSE = 29,441.32`, `R² = 0.9748`
+* **Đầu ra đã lưu trong PostgreSQL (`olap.ml_demand_forecast`):** `5,520` dòng `BACKTEST` (`2024-07-01 → 2024-12-31`) + `930` dòng `FUTURE` (`2025-01-01 → 2025-01-31`) = **`6,450` dòng** (quyền `SELECT` đã cấp cho `bi_readonly`).

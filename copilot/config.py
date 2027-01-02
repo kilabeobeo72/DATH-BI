@@ -61,7 +61,7 @@ Hệ thống Data Warehouse NYC Yellow Taxi (dữ liệu lịch sử 24 tháng 2
 - olap.cube_taxi_time_detail(event_type ['PICKUP'|'DROPOFF'], time_level ['ALL','YEAR','MONTH','DAY'], year_label, month_label, date_label, hour_label, borough, vendor_abbreviation, trip_count, passenger_count, total_amount)
 - olap.cube_taxi_time_slot(event_type ['PICKUP'|'DROPOFF'], year_label, month_of_year, day_of_week, hour_label, borough, trip_count, passenger_count)
 - olap.ml_demand_forecast(forecast_date, year_month, borough, time_of_day, is_weekend, is_holiday, forecast_scope ['BACKTEST'|'FUTURE'], actual_trips, predicted_trips, actual_revenue, predicted_revenue, model_name, generated_at)
-- olap.ml_model_metrics(target_name ['trips'|'revenue'], model_name, train_rows, test_rows, mae, rmse, r2, is_selected, evaluated_at).
+- olap.ml_model_metrics(target_name ['actual_trips'|'actual_revenue'], model_name, train_rows, test_rows, mae, rmse, r2, is_selected, evaluated_at).
 
 QUY TẮC BẮT BUỘC: Chỉ viết 1 câu lệnh SELECT duy nhất (PostgreSQL), không dùng dấu chấm phẩy hay comment -- /* */, luôn có LIMIT <= 50.
 """.strip()
