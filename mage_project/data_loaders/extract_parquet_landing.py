@@ -10,40 +10,74 @@ if 'data_loader' not in globals():
             return fn
 
 from mage_project.custom.db_utils import get_db_cursor
+from mage_project.data_loaders.load_watermark_and_cet import parse_cet_override
+
+
+def _parse_bool(val, default=False) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _resolve_landing_dir() -> str:
+    landing_dir = os.getenv("DATA_LANDING_DIR", "/home/src/data/landing")
+    if os.path.exists(landing_dir):
+        return landing_dir
+    local_candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "landing"))
+    if os.path.exists(local_candidate):
+        return local_candidate
+    return landing_dir
+
+
+def _resolve_archive_dir() -> str:
+    archive_dir = os.getenv("DATA_ARCHIVE_DIR", "/home/src/data/archive")
+    if os.path.exists(archive_dir):
+        return archive_dir
+    local_candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "archive"))
+    return local_candidate
 
 
 @data_loader
 def extract_parquet_landing(watermark_ctx, *args, **kwargs):
     """
     Bước 2 (Thành viên 2 - Thạch Ý):
-    - Quét thư mục DATA_LANDING_DIR bằng glob (hỗ trợ cả file ở root và file trong subfolder năm 2023, 2024).
+    - Quét thư mục DATA_LANDING_DIR bằng glob (hỗ trợ subfolder 2023, 2024 và loại bỏ archive/).
     - Lọc đúng tệp Yellow Taxi: yellow_tripdata_*.parquet (loại bỏ green taxi hoặc file tạm).
-    - Tra cứu danh sách các file đã xử lý thành công trong ctrl.processed_files.
-    - Áp dụng cơ chế Ingestion Window:
-        + Full Load: quét toàn bộ file chưa được nạp (hoặc toàn bộ file nếu full_refresh).
-        + Incremental Load: chỉ tiếp nhận các file mới có file_mtime thuộc (LSET, CET] và chưa có trong ctrl.processed_files.
-    - Sắp xếp thứ tự nạp theo trình tự thời gian (chronological).
-    - Hỗ trợ biến batch_size để chia đợt nạp nếu cần tối ưu tài nguyên.
+    - Tra cứu danh sách file đã xử lý thành công trong ctrl.processed_files.
+    - Áp dụng cơ chế Ingestion Window chuẩn xác:
+        + Full Load: lấy toàn bộ tệp chưa LOADED (hoặc <= cet_override nếu có).
+        + Incremental Load: chỉ tiếp nhận các tệp mới có LSET < file_mtime <= CET (hỗ trợ cet_override).
+    - Sắp xếp theo trình tự thời gian (2023-01 -> 2024-12) và cắt lát theo batch_size.
+    - Đóng gói metadata cấu hình archive_files để tự động dọn vào data/archive/ sau khi commit.
     """
-    landing_dir = os.getenv("DATA_LANDING_DIR", "/home/src/data/landing")
-    if not os.path.exists(landing_dir):
-        # Fallback cho chạy local ngoài container
-        local_candidate = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "landing"))
-        if os.path.exists(local_candidate):
-            landing_dir = local_candidate
+    landing_dir = _resolve_landing_dir()
+    archive_dir = _resolve_archive_dir()
 
-    load_mode = watermark_ctx.get("load_mode", "incremental")
-    lset_str = watermark_ctx.get("lset", "1900-01-01 00:00:00")
-    cet_str = watermark_ctx.get("cet")
+    ctx = dict(watermark_ctx or {})
+    load_mode = str(ctx.get("load_mode", "incremental")).lower().strip()
+    lset_str = ctx.get("lset", "1900-01-01 00:00:00")
+
+    # Cho phép ghi đè cet_override trực tiếp ở block này nếu test độc lập hoặc truyền runtime var
+    direct_override = kwargs.get("cet_override")
+    if direct_override and str(direct_override).strip().upper() not in ("", "AUTO"):
+        cet_str = parse_cet_override(direct_override)
+        ctx["cet"] = cet_str
+        ctx["cet_override_used"] = True
+    else:
+        cet_str = ctx.get("cet") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        ctx["cet"] = cet_str
 
     lset_dt = datetime.strptime(lset_str, "%Y-%m-%d %H:%M:%S")
     cet_dt = datetime.strptime(cet_str, "%Y-%m-%d %H:%M:%S")
 
-    # 1. Quét toàn bộ file parquet
+    # 1. Quét toàn bộ file parquet trong landing (bỏ qua nếu vô tình nằm trong archive)
     search_pattern = os.path.join(landing_dir, "**", "*.parquet")
-    all_files = glob.glob(search_pattern, recursive=True)
+    all_files = sorted(glob.glob(search_pattern, recursive=True))
+    norm_archive = os.path.normcase(os.path.abspath(archive_dir))
 
-    # 2. Lấy danh sách các file đã nạp từ database
+    # 2. Lấy danh sách file đã nạp thành công từ database
     loaded_files = set()
     with get_db_cursor() as (conn, cursor):
         cursor.execute("SELECT file_name FROM ctrl.processed_files WHERE status = 'LOADED';")
@@ -55,61 +89,75 @@ def extract_parquet_landing(watermark_ctx, *args, **kwargs):
     eligible_files = []
 
     for file_path in all_files:
+        abs_path = os.path.normcase(os.path.abspath(file_path))
+        if abs_path.startswith(norm_archive):
+            continue
+
         file_name = os.path.basename(file_path)
-        # Chỉ nhận đúng file Yellow Taxi
         if not (file_name.startswith("yellow_tripdata_") and file_name.endswith(".parquet")):
             continue
 
-        # Tránh trùng lặp tên file nếu file tồn tại ở nhiều thư mục
         if file_name in seen_file_names:
+            print(f"[extract_parquet_landing] Bỏ qua bản trùng tên tệp: {file_path}")
             continue
         seen_file_names.add(file_name)
+
+        if file_name in loaded_files:
+            continue
 
         mtime_epoch = os.path.getmtime(file_path)
         file_mtime = datetime.fromtimestamp(mtime_epoch)
         file_size = os.path.getsize(file_path)
 
-        if load_mode == "full":
-            # Trong Full Load, ưu tiên nạp các file chưa nạp (hoặc toàn bộ nếu chạy lại)
-            if file_name not in loaded_files:
-                eligible_files.append({
-                    "file_path": file_path,
-                    "file_name": file_name,
-                    "file_mtime": file_mtime.strftime("%Y-%m-%d %H:%M:%S"),
-                    "file_size": file_size,
-                })
-        else:
-            # Incremental Load: LSET < file_mtime <= CET và chưa từng nạp thành công
-            # Đồng thời nếu file chưa nạp và file_mtime <= CET cũng được nhận diện an toàn
-            if file_name not in loaded_files and file_mtime <= cet_dt:
-                if lset_str == "1900-01-01 00:00:00" or file_mtime > lset_dt or file_name not in loaded_files:
-                    eligible_files.append({
-                        "file_path": file_path,
-                        "file_name": file_name,
-                        "file_mtime": file_mtime.strftime("%Y-%m-%d %H:%M:%S"),
-                        "file_size": file_size,
-                    })
+        if file_mtime > cet_dt:
+            continue
 
-    # 4. Sắp xếp file theo trình tự thời gian
+        if load_mode == "full" or lset_str == "1900-01-01 00:00:00" or file_mtime > lset_dt:
+            eligible_files.append({
+                "file_path": file_path,
+                "file_name": file_name,
+                "file_mtime": file_mtime.strftime("%Y-%m-%d %H:%M:%S"),
+                "file_size": file_size,
+            })
+
+    # 4. Sắp xếp theo tên tệp để đảm bảo thứ tự tháng 2023-01 .. 2024-12
     eligible_files.sort(key=lambda x: x["file_name"])
+    total_eligible = len(eligible_files)
 
-    # 5. Phân batch (nếu có tham số batch_size truyền vào)
-    batch_size_arg = kwargs.get("batch_size")
-    if batch_size_arg:
+    # 5. Chia batch để tối ưu RAM khi nạp 24 tháng (~72 triệu dòng)
+    batch_size_raw = kwargs.get("batch_size", os.getenv("INGEST_BATCH_SIZE"))
+    applied_batch_size = None
+    selected_files = eligible_files
+    if batch_size_raw is not None and str(batch_size_raw).strip() != "":
         try:
-            batch_size = int(batch_size_arg)
+            batch_size = int(batch_size_raw)
             if batch_size > 0:
-                eligible_files = eligible_files[:batch_size]
+                applied_batch_size = batch_size
+                selected_files = eligible_files[:batch_size]
         except (ValueError, TypeError):
             pass
 
+    archive_files = _parse_bool(
+        kwargs.get("archive_files", os.getenv("ARCHIVE_PROCESSED_FILES")),
+        default=False,
+    )
+    remaining_files = max(0, total_eligible - len(selected_files))
+
     print(
         f"[extract_parquet_landing] Mode={load_mode}, Ingestion Window=({lset_str}, {cet_str}], "
-        f"Found {len(eligible_files)} files to process: {[f['file_name'] for f in eligible_files]}"
+        f"Selected {len(selected_files)}/{total_eligible} files (remaining={remaining_files}, "
+        f"batch_size={applied_batch_size}, archive_files={archive_files}): "
+        f"{[f['file_name'] for f in selected_files]}"
     )
 
     return {
-        "watermark_ctx": watermark_ctx,
-        "files_to_process": eligible_files,
-        "total_files_found": len(eligible_files),
+        "watermark_ctx": ctx,
+        "files_to_process": selected_files,
+        "total_files_found": len(selected_files),
+        "total_eligible_files": total_eligible,
+        "remaining_files": remaining_files,
+        "batch_size": applied_batch_size,
+        "archive_files": archive_files,
+        "archive_dir": archive_dir,
+        "landing_dir": landing_dir,
     }

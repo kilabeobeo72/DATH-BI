@@ -48,6 +48,7 @@ services:
       - ./sql:/home/src/sql
       - ./tests:/home/src/tests
       - ./ml_forecast:/home/src/ml_forecast
+      - ./copilot:/home/src/copilot
     command: mage start mage_project
 
 volumes:

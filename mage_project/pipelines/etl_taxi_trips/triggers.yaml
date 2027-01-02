@@ -1,5 +1,5 @@
 triggers:
-- description: null
+- description: Lich tu dong hang ngay quet du lieu moi theo cua so (LSET, CET].
   envs: []
   last_enabled_at: 2026-12-29 07:38:11.633443+00:00
   name: daily_taxi_incremental_schedule
@@ -14,10 +14,14 @@ triggers:
   status: active
   token: null
   variables:
+    archive_files: false
     batch_size: 4
+    cet_override: AUTO
     load_mode: incremental
     run_olap: true
-- name: monthly_taxi_incremental_schedule
+- description: Lich chay hang thang vao ngay mung 1 luc 03:00.
+  name: monthly_taxi_incremental_schedule
+  pipeline_uuid: etl_taxi_trips
   schedule_interval: '@monthly'
   schedule_type: time
   settings:
@@ -26,10 +30,14 @@ triggers:
   start_time: 2027-01-01 03:00:00
   status: inactive
   variables:
+    archive_files: false
     batch_size: 2
+    cet_override: AUTO
     load_mode: incremental
     run_olap: true
-- name: manual_full_load_batch
+- description: Trigger Full Load theo batch an toan.
+  name: manual_full_load_batch
+  pipeline_uuid: etl_taxi_trips
   schedule_interval: '@once'
   schedule_type: time
   settings:
@@ -38,11 +46,15 @@ triggers:
   start_time: 2026-12-29 00:00:00
   status: inactive
   variables:
+    archive_files: false
     batch_size: 4
+    cet_override: AUTO
     dbt_full_refresh: false
     load_mode: full
     run_olap: true
-- name: manual_incremental_once
+- description: Trigger chay tay Incremental 1 lan voi kich thuoc batch mac dinh.
+  name: manual_incremental_once
+  pipeline_uuid: etl_taxi_trips
   schedule_interval: '@once'
   schedule_type: time
   settings:
@@ -51,6 +63,25 @@ triggers:
   start_time: 2026-12-29 00:00:00
   status: inactive
   variables:
+    archive_files: false
     batch_size: 4
+    cet_override: AUTO
+    load_mode: incremental
+    run_olap: true
+- description: Trigger demo Incremental voi bien cet_override de chung minh cua so LSET < file_mtime <= CET.
+  name: demo_incremental_cet_override
+  pipeline_uuid: etl_taxi_trips
+  schedule_interval: '@once'
+  schedule_type: time
+  settings:
+    allow_blocks_to_fail: false
+    skip_if_previous_running: true
+  start_time: 2026-12-29 00:05:00
+  status: inactive
+  variables:
+    archive_files: false
+    batch_size: 1
+    cet_override: '2026-11-19 20:32:00'
+    dbt_full_refresh: false
     load_mode: incremental
     run_olap: true
